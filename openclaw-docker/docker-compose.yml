@@ -1,0 +1,118 @@
+# OpenClaw Tool Sandbox Infrastructure - Raspberry Pi 5 (ARM64)
+#
+# Pattern B: Gateway runs on the host; this Compose file defines the
+# isolated Docker network used by OpenClaw's tool sandboxing, plus
+# placeholder profiles for future observability services.
+#
+# Usage:
+#   docker compose up -d
+#   docker compose --profile observability up -d   (future)
+
+services:
+  # ---------------------------------------------------------------------------
+  # Twingate Connector -- provides zero-trust remote access to the Pi.
+  # Runs with host networking so it can reach loopback-bound services
+  # (e.g., OpenClaw Gateway on 127.0.0.1:18789).
+  #
+  # This is a SEPARATE connector from the homelab deployment -- each Pi /
+  # host requires its own connector with its own tokens generated in the
+  # Twingate Admin console.
+  #
+  # Required outbound (do NOT block these in egress rules):
+  #   TCP 443, TCP 30000-31000, UDP 1-65535 (for P2P)
+  # No inbound ports required.
+  # ---------------------------------------------------------------------------
+  twingate-connector:
+    image: twingate/connector:1
+    container_name: ${TWINGATE_CONNECTOR_NAME:-twingate-openclaw-pi}
+    restart: unless-stopped
+    pull_policy: always
+    network_mode: host
+    environment:
+      TWINGATE_NETWORK: ${TWINGATE_NETWORK}
+      TWINGATE_ACCESS_TOKEN: ${TWINGATE_ACCESS_TOKEN}
+      TWINGATE_REFRESH_TOKEN: ${TWINGATE_REFRESH_TOKEN}
+      TWINGATE_LABEL_HOSTNAME: ${TWINGATE_LABEL_HOSTNAME:-openclaw-pi5}
+      TWINGATE_LOG_ANALYTICS: ${TWINGATE_LOG_ANALYTICS:-v2}
+      TWINGATE_LABEL_DEPLOYED_BY: ${TWINGATE_LABEL_DEPLOYED_BY:-docker-compose}
+    labels:
+      com.openclaw.role: "remote-access"
+      com.openclaw.description: "Twingate connector for zero-trust access to this Pi"
+
+  # ---------------------------------------------------------------------------
+  # Sandbox helper: a minimal "network anchor" container that keeps the
+  # sandbox_net network alive even when no tool-sandbox containers are
+  # running.  OpenClaw creates and destroys sandbox containers on demand;
+  # this anchor ensures the network is always available for them.
+  # ---------------------------------------------------------------------------
+  sandbox-anchor:
+    image: busybox:stable
+    command: ["sleep", "infinity"]
+    restart: unless-stopped
+    networks:
+      - sandbox_net
+    # Least-privilege hardening
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 8
+    mem_limit: 16m
+    cpus: 0.05
+    labels:
+      com.openclaw.role: "sandbox-network-anchor"
+      com.openclaw.description: "Keeps sandbox_net alive for on-demand tool containers"
+
+  # ---------------------------------------------------------------------------
+  # Future: observability services (behind the "observability" profile so
+  # they don't start by default).
+  # ---------------------------------------------------------------------------
+  # node-exporter:
+  #   image: prom/node-exporter:latest
+  #   profiles: ["observability"]
+  #   network_mode: host
+  #   pid: host
+  #   restart: unless-stopped
+  #   volumes:
+  #     - /proc:/host/proc:ro
+  #     - /sys:/host/sys:ro
+  #     - /:/rootfs:ro
+  #   command:
+  #     - "--path.procfs=/host/proc"
+  #     - "--path.sysfs=/host/sys"
+  #     - "--path.rootfs=/rootfs"
+  #
+  # cadvisor:
+  #   image: gcr.io/cadvisor/cadvisor:latest
+  #   profiles: ["observability"]
+  #   restart: unless-stopped
+  #   ports:
+  #     - "127.0.0.1:8080:8080"
+  #   volumes:
+  #     - /:/rootfs:ro
+  #     - /var/run:/var/run:ro
+  #     - /sys:/sys:ro
+  #     - /var/lib/docker/:/var/lib/docker:ro
+
+# ---------------------------------------------------------------------------
+# Networks
+# ---------------------------------------------------------------------------
+networks:
+  # The sandbox network has NO default route and drops traffic to/from
+  # external networks.  OpenClaw's sandbox containers join this network
+  # so that tool execution cannot reach the internet or the LAN.
+  #
+  # Reference: Docker docs on internal networks; OpenClaw defaults to
+  # "no network" for sandbox containers and allows overriding via
+  # agents.defaults.sandbox.docker.network.
+  sandbox_net:
+    driver: bridge
+    internal: true
+    labels:
+      com.openclaw.role: "tool-sandbox"
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

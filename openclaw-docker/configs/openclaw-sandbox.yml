@@ -1,0 +1,136 @@
+# =============================================================================
+# OpenClaw Sandbox & Tool Policy Reference Configuration
+# =============================================================================
+#
+# This file documents the RECOMMENDED sandbox and tool policy settings for
+# the Pattern B deployment (gateway on host, tools sandboxed in Docker).
+#
+# HOW TO USE:
+#   These settings should be applied through OpenClaw's configuration system
+#   (openclaw config, gateway UI, or the appropriate config files under
+#   ~/.openclaw/).  This file serves as a reference -- not a drop-in config.
+#
+#   Consult the OpenClaw documentation for the exact config file format and
+#   location for your version.
+#
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Gateway Binding
+# ---------------------------------------------------------------------------
+# The gateway MUST bind to loopback only.  Binding to 0.0.0.0 exposes the
+# control plane to the LAN/WAN and is the single most common security mistake.
+#
+# Reference: deep-research-report.md lines 49, 65, 119-124
+gateway:
+  host: "127.0.0.1"
+  port: 18789
+  # If you use a reverse proxy, configure trustedProxies to prevent
+  # identity bypass via spoofed forwarded headers.
+  # trustedProxies: []
+
+# ---------------------------------------------------------------------------
+# Canvas File Server (optional)
+# ---------------------------------------------------------------------------
+canvas:
+  host: "127.0.0.1"
+  port: 18793
+
+# ---------------------------------------------------------------------------
+# Authentication & Access Control
+# ---------------------------------------------------------------------------
+# "Access control before intelligence" -- restrict who can interact with the
+# agent before worrying about what the agent can do.
+#
+# Reference: deep-research-report.md lines 61, 66, 82-84, 98
+access:
+  # Require pairing/authentication for DM interactions
+  dm_pairing: true
+
+  # Strict group mention policy: only respond when explicitly mentioned,
+  # not to every message in a group.
+  group_mention_policy: "strict"
+
+  # DM and group allowlists: only permit known, trusted identities
+  # Populate with your specific user/channel IDs.
+  # dm_allowlist: []
+  # group_allowlist: []
+
+# ---------------------------------------------------------------------------
+# Tool Sandboxing (Docker)
+# ---------------------------------------------------------------------------
+# Tools (filesystem, shell, browser automation) execute inside isolated
+# Docker containers.  This is the core of Pattern B -- the gateway runs on
+# the host, but tool execution is contained.
+#
+# Reference: deep-research-report.md lines 56-58, 153-165, 388-389
+agents:
+  defaults:
+    sandbox:
+      enabled: true
+      docker:
+        # Use the internal bridge network created by docker-compose.yml.
+        # internal: true means NO default route, NO egress to internet/LAN.
+        network: "openclaw-docker_sandbox_net"
+
+        # The default sandbox image may lack certain runtimes (e.g., Node.js).
+        # If your agents need Node or other tools, specify a custom image
+        # that includes them, but keep it minimal.
+        # image: "openclaw-sandbox:custom"
+
+        # Container hardening applied to sandbox containers:
+        cap_drop:
+          - ALL
+        security_opt:
+          - "no-new-privileges:true"
+        read_only: true
+        pids_limit: 256
+        mem_limit: "512m"
+        cpus: 1.0
+
+# ---------------------------------------------------------------------------
+# Bind Mount Warnings
+# ---------------------------------------------------------------------------
+# CRITICAL: Bind mounts bypass the sandbox filesystem.
+#   - NEVER mount sensitive host directories into sandbox containers
+#   - NEVER mount /var/run/docker.sock (this hands host control to the sandbox)
+#   - If you must mount a workspace directory, make it read-only where possible
+#
+# Reference: deep-research-report.md lines 53, 90
+#
+# Example of a safer workspace mount (read-only):
+#   volumes:
+#     - "${HOME}/.openclaw/workspace:/workspace:ro"
+#
+# Example of what to NEVER do:
+#   volumes:
+#     - /var/run/docker.sock:/var/run/docker.sock   # HOST CONTROL!
+#     - /:/host                                      # FULL HOST ACCESS!
+
+# ---------------------------------------------------------------------------
+# Plugin / Skill Policy
+# ---------------------------------------------------------------------------
+# Skills and plugins are effectively code execution.  OpenClaw uses npm for
+# plugin installation, and lifecycle scripts may execute code during install.
+#
+# Reference: deep-research-report.md lines 68, 83, 99
+plugins:
+  # Only load explicitly trusted, pinned artifacts
+  # Review code before installing any skill/plugin
+  # Restrict who can write to skill directories
+  install_policy: "explicit-allowlist"
+  # pin_versions: true
+
+# ---------------------------------------------------------------------------
+# Redaction & Logging
+# ---------------------------------------------------------------------------
+# OpenClaw's security audit checks redaction settings and will revert
+# dangerous "off" settings.  Keep redaction enabled.
+#
+# Reference: deep-research-report.md lines 89, 352-356
+logging:
+  redaction: true
+  # Session transcripts at ~/.openclaw/agents/.../sessions/*.jsonl may
+  # contain sensitive data (tool output, file contents, tokens).
+  # Control retention and consider off-box backup for forensics.
+  # transcript_retention_days: 30

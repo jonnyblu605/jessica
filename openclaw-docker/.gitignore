@@ -1,0 +1,21 @@
+# Environment files containing secrets
+.env
+.env.*
+!.env.example
+
+# OpenClaw state (if running from this directory)
+.openclaw/
+
+# Terraform state (if IaC is added later)
+*.tfstate
+*.tfstate.backup
+.terraform/
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Editor artifacts
+*.swp
+*.swo
+*~
